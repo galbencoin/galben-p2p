@@ -29,9 +29,23 @@ func TestWireStatus(t *testing.T) {
 	}
 }
 func TestBounds(t *testing.T) {
-	for typ, size := range map[byte]uint32{1: 256, 3: MaxGossipPayloadSize, 4: 67 + 64*64, 5: MaxHeadersPayloadSize, 6: 64, 7: block.MaxBlockSize, 8: 68 + 12*256, 9: MaxBlockTxsPayloadSize, 10: 1, 11: 48, 12: 64, 13: 48, 14: 48002} {
-		if CheckSize(typ, size) != nil || CheckSize(typ, size+1) == nil {
-			t.Fatal(typ)
+	bounds := map[byte][2]uint32{
+		1: {256, 256}, 2: {130, 13655}, 3: {7649, 524288}, 4: {131, 4163},
+		5: {2, 2941002}, 6: {64, 64}, 7: {7632, 285212672}, 8: {80, 3140},
+		9: {106, 4194304}, 10: {1, 1}, 11: {48, 48}, 12: {64, 64}, 13: {48, 48}, 14: {2, 48002},
+	}
+	for typ, sizes := range bounds {
+		low, high := sizes[0], sizes[1]
+		if CheckSize(typ, low) != nil || CheckSize(typ, high) != nil || CheckSize(typ, low-1) != ErrInvalid || CheckSize(typ, high+1) != ErrLimit {
+			t.Fatal("size bounds", typ)
+		}
+	}
+	if CheckSize(13, 0) != nil {
+		t.Fatal("empty cursor")
+	}
+	for n := uint32(1); n < 48; n++ {
+		if CheckSize(13, n) != ErrInvalid {
+			t.Fatal("cursor length", n)
 		}
 	}
 	if _, _, e := ReadHeader(bytes.NewReader([]byte{7, 255, 255, 255, 255})); e != ErrLimit {
@@ -65,11 +79,40 @@ func TestLists(t *testing.T) {
 }
 func FuzzPayloads(f *testing.F) {
 	f.Add([]byte{1, 0, 0, 1, 0})
+	f.Add(Status{}.Bytes())
+	f.Add(Locator{Hashes: []Hash{{}}, Max: 1}.Bytes())
+	f.Add(Page([]ID{{1}}))
+	h := block.Header{Version: block.Version}
+	raw, err := h.MarshalBinary()
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(append([]byte{0, 1}, raw...))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		ReadHeader(bytes.NewReader(b))
-		ParseLocator(b, Hash{})
-		ParsePage(b, nil)
-		ParseHeaders(b, 1000)
-		ParseStatus(b)
+		if k, n, err := ReadHeader(bytes.NewReader(b)); err == nil && !bytes.Equal(BE.AppendUint32([]byte{k}, uint32(n)), b[:5]) {
+			t.Fatal("frame header")
+		}
+		if l, err := ParseLocator(b, Hash{}); err == nil && !bytes.Equal(l.Bytes(), b) {
+			t.Fatal("locator")
+		}
+		if ids, err := ParsePage(b, nil); err == nil && !bytes.Equal(Page(ids), b) {
+			t.Fatal("page")
+		}
+		if headers, err := ParseHeaders(b, 1000); err == nil {
+			out := BE.AppendUint16(nil, uint16(len(headers)))
+			for i := range headers {
+				raw, err := headers[i].MarshalBinary()
+				if err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, raw...)
+			}
+			if !bytes.Equal(out, b) {
+				t.Fatal("headers")
+			}
+		}
+		if s, err := ParseStatus(b); err == nil && !bytes.Equal(s.Bytes(), b) {
+			t.Fatal("status")
+		}
 	})
 }

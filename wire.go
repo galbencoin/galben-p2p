@@ -8,12 +8,13 @@ import (
 
 	"galben.org/node/internal/block"
 	"galben.org/node/internal/crypto"
+	"galben.org/node/internal/protocol"
 	"galben.org/node/internal/transaction"
 )
 
-type Hash = [64]byte
-type ID = [48]byte
-type Short = [8]byte
+type Hash = [block.HashSize]byte
+type ID = [MessageIDSize]byte
+type Short = [ShortTransactionIDSize]byte
 
 var BE = binary.BigEndian
 var ErrInvalid = errors.New("invalid P2P payload")
@@ -21,11 +22,11 @@ var ErrLimit = errors.New("P2P protocol limit exceeded")
 var ErrBusy = errors.New("P2P resources unavailable")
 
 type Status struct {
-	Chain    [32]byte
+	Chain    [protocol.ChainIDSize]byte
 	Genesis  Hash
 	Height   uint64
 	Tip      Hash
-	Work     [80]byte
+	Work     [AccumulatedWorkSize]byte
 	Earliest uint64
 }
 
@@ -35,7 +36,9 @@ func ParseStatus(b []byte) (s Status, err error) {
 		return s, ErrInvalid
 	}
 	_, err = binary.Decode(b, BE, &s)
-	if s.Earliest > s.Height || s.Height == 0 && (s.Tip != s.Genesis || s.Work != [80]byte{}) {
+	genesis := s.Height == 0
+	zeroWork := s.Work == [AccumulatedWorkSize]byte{}
+	if s.Earliest > s.Height || genesis && s.Tip != s.Genesis || genesis != zeroWork {
 		err = ErrInvalid
 	}
 	return
@@ -61,7 +64,7 @@ func Lookup(t byte) Exchange {
 	}
 	return Exchange{}
 }
-func ShortID(raw []byte) Short { h := crypto.SHA3Sum384(raw); return Short(h[:8]) }
+func ShortID(raw []byte) Short { h := crypto.SHA3Sum384(raw); return Short(h[:ShortTransactionIDSize]) }
 func Individual(t byte) bool {
 	return t == transaction.TypeTransfer || t == transaction.TypeBatchTransfer || t == transaction.TypeGenesisWithdrawal
 }
@@ -75,38 +78,38 @@ func CheckSize(t byte, n uint32) error {
 		low = transaction.GenesisWithdrawalSize
 		high = transaction.BatchTransferBaseSize + transaction.MaxRecipientsPerTransaction*transaction.RecipientSize
 	case MessageCompactBlock:
-		low = CompactBlockPrefixSize + 16
+		low = CompactBlockPrefixSize + 2*ShortTransactionIDSize
 		high = MaxGossipPayloadSize
 	case MessageGetHeaders:
-		low = 131
-		high = 67 + 64*MaxBlockLocatorSize
+		low = locatorFixedSize + block.HashSize
+		high = locatorFixedSize + block.HashSize*MaxBlockLocatorSize
 	case MessageHeaders:
 		low = 2
 		high = MaxHeadersPayloadSize
 	case MessageGetBlock, MessageGetCompactBlock:
-		low = 64
-		high = 64
+		low = block.HashSize
+		high = low
 	case MessageBlock:
 		low = block.FixedSize
 		high = block.MaxBlockSize
 	case MessageGetBlockTxs:
-		low = 80
-		high = 68 + 12*MaxRequestedTransactions
+		low = BlockTxsPrefixSize + requestEntrySize
+		high = BlockTxsPrefixSize + requestEntrySize*MaxRequestedTransactions
 	case MessageBlockTxs:
-		low = 68 + 4 + transaction.GenesisIssuanceSize
+		low = BlockTxsPrefixSize + TransactionIndexSize + transaction.GenesisIssuanceSize
 		high = MaxBlockTxsPayloadSize
 	case MessageError:
 		low = 1
 		high = 1
 	case MessageGetTx:
-		low = 48
-		high = 48
+		low = MessageIDSize
+		high = low
 	case MessageGetMempool:
 		if n == 0 {
 			return nil
 		}
-		low = 48
-		high = 48
+		low = MessageIDSize
+		high = low
 	case MessageMempool:
 		low = 2
 		high = MaxMempoolPayloadSize
@@ -122,7 +125,7 @@ func CheckSize(t byte, n uint32) error {
 	return nil
 }
 func ReadHeader(r io.Reader) (byte, int, error) {
-	var h [5]byte
+	var h [MessageHeaderSize]byte
 	if _, e := io.ReadFull(r, h[:]); e != nil {
 		return 0, 0, e
 	}
@@ -168,7 +171,7 @@ func (l Locator) Bytes() []byte {
 	return BE.AppendUint16(append(b, l.Stop[:]...), l.Max)
 }
 func ParseLocator(b []byte, g Hash) (l Locator, err error) {
-	if len(b) < 1 || b[0] == 0 || len(b) != 67+64*int(b[0]) {
+	if len(b) < 1 || b[0] == 0 || len(b) != locatorFixedSize+block.HashSize*int(b[0]) {
 		return l, ErrInvalid
 	}
 	if b[0] > MaxBlockLocatorSize {
@@ -178,16 +181,16 @@ func ParseLocator(b []byte, g Hash) (l Locator, err error) {
 	n := int(b[0])
 	b = b[1:]
 	for range n {
-		h := Hash(b[:64])
+		h := Hash(b[:block.HashSize])
 		if seen[h] {
 			return l, ErrInvalid
 		}
 		seen[h] = true
 		l.Hashes = append(l.Hashes, h)
-		b = b[64:]
+		b = b[block.HashSize:]
 	}
-	l.Stop = Hash(b[:64])
-	l.Max = BE.Uint16(b[64:])
+	l.Stop = Hash(b[:block.HashSize])
+	l.Max = BE.Uint16(b[block.HashSize:])
 	if l.Hashes[n-1] != g || l.Max == 0 {
 		return l, ErrInvalid
 	}
@@ -208,7 +211,7 @@ func ParseHeaders(b []byte, max uint16) ([]block.Header, error) {
 	out := make([]block.Header, n)
 	for i := range out {
 		if e := out[i].UnmarshalBinary(b[:block.HeaderSize]); e != nil {
-			return nil, e
+			return nil, errors.Join(ErrInvalid, e)
 		}
 		b = b[block.HeaderSize:]
 	}
@@ -222,22 +225,22 @@ func Page(ids []ID) []byte {
 	return b
 }
 func ParsePage(b, cursor []byte) ([]ID, error) {
-	if len(b) < 2 || len(cursor) != 0 && len(cursor) != 48 {
+	if len(b) < 2 || len(cursor) != 0 && len(cursor) != MessageIDSize {
 		return nil, ErrInvalid
 	}
 	n := int(BE.Uint16(b))
 	b = b[2:]
-	if n > MaxMempoolIDsPerMessage || len(b) != n*48 {
+	if n > MaxMempoolIDsPerMessage || len(b) != n*MessageIDSize {
 		return nil, ErrInvalid
 	}
 	ids := make([]ID, n)
 	for i := range ids {
-		if bytes.Compare(b[:48], cursor) <= 0 {
+		if bytes.Compare(b[:MessageIDSize], cursor) <= 0 {
 			return nil, ErrInvalid
 		}
-		ids[i] = ID(b[:48])
-		cursor = b[:48]
-		b = b[48:]
+		ids[i] = ID(b[:MessageIDSize])
+		cursor = b[:MessageIDSize]
+		b = b[MessageIDSize:]
 	}
 	return ids, nil
 }

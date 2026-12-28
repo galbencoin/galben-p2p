@@ -7,9 +7,10 @@ import (
 )
 
 const (
-	// Major protocol version and provisional default TCP and UDP port.
+	// ProtocolVersion is informational. It is not sent in the frame.
 	ProtocolVersion = 1
-	DefaultPort     = 28_444
+	// Provisional default TCP and UDP port.
+	DefaultPort = 28_444
 
 	// Direct stream protocol IDs.
 	StatusProtocol            = "/galben/status/1.0.0"
@@ -63,7 +64,7 @@ const (
 
 	// Wire sizes in bytes.
 	MessageHeaderSize      = 5
-	MessageIDSize          = 48
+	MessageIDSize          = transaction.HashSize
 	ShortTransactionIDSize = 8
 	AccumulatedWorkSize    = 80
 	StatusPayloadSize      = protocol.ChainIDSize + 2*block.HashSize + 2*block.HeightSize + AccumulatedWorkSize
@@ -71,10 +72,13 @@ const (
 	TransactionIndexSize   = 4
 	BlockTxsPrefixSize     = block.HashSize + block.TransactionCountSize
 
+	locatorFixedSize = 1 + block.HashSize + 2 // Count, stop hash and maximum.
+	requestEntrySize = TransactionIndexSize + ShortTransactionIDSize
+
 	// Payload limits in bytes excluding the direct stream header.
 	MaxBlockTxsPayloadSize = 4 * 1_024 * 1_024
 	MaxGossipPayloadSize   = 512 * 1_024
 	MaxPayloadSize         = block.MaxBlockSize + BlockTxsPrefixSize + TransactionIndexSize*block.MaxTransactionsPerBlock
 	MaxHeadersPayloadSize  = 2 + block.HeaderSize*MaxHeadersPerMessage
-	MaxMempoolPayloadSize  = 2 + transaction.HashSize*MaxMempoolIDsPerMessage
+	MaxMempoolPayloadSize  = 2 + MessageIDSize*MaxMempoolIDsPerMessage
 )

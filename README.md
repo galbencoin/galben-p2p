@@ -10,6 +10,8 @@ This repository is an internal Go module of the Galben node (`galben.org/node/in
 - Peer status and block locator encoding
 - Header parsing, transaction identifiers and pagination
 
+See [Wire protocol](PROTOCOL.md) for message layouts, limits and versioning.
+
 ## Requirements
 
 - Go 1.27.4 or later, as specified in `go.mod`.
