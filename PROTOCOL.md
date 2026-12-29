@@ -118,12 +118,23 @@ short IDs. BlockTxs echoes the hash and returns an ordered, nonempty subset
 of the requested entries within the size cap. Its count covers only returned
 entries. Check each index and short ID against the request.
 
+The producer signature covers the block hash, not the mode or the mode data.
+Any relay can alter them, so they stay untrusted until the rebuilt block
+passes the Merkle root and signature checks. Each block has one valid compact
+encoding. Do not relay an announcement that differs from the encoding of the
+accepted block. Announce that encoding instead.
+
+A well-formed GetBlockTxs whose short ID does not match the transaction at
+that index receives error 2. The requester may have received an altered
+announcement, so this is not a fault. An empty list, an incorrect length,
+unordered indices or an index out of range receive error 1.
+
 ## Errors
 
 | Code | Meaning |
 | --- | --- |
 | 1 | Invalid request |
-| 2 | Requested object or chain anchor not found |
+| 2 | Requested object or chain anchor not found, or short ID mismatch |
 | 3 | Protocol limit exceeded |
 | 4 | Incompatible network |
 | 5 | Unsupported message |
