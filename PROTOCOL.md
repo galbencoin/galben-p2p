@@ -94,6 +94,9 @@ signatures 4627. A payment contains an address followed by an amount.
 | 6 Genesis withdrawal | time, expiry height, genesis transaction ID, payment |
 | 8 Batch transfer | time, expiry height, sender key, count u16 (2–100), count payments, fee, signature |
 
+Every payment in operations 1, 6 and 8 carries at least 10,000 minimum units
+(0.0001 GLB). A transaction or block with a smaller one is invalid.
+
 Only operations 1, 6 and 8 travel individually. Their full ID is SHA3-384
 of the chain ID followed by the transaction bytes excluding any trailing
 signature. A short ID is the first eight bytes of SHA3-384 of the complete
