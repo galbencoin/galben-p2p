@@ -1,3 +1,5 @@
+// Decoding of messages and their size limits.
+
 package p2p
 
 import (

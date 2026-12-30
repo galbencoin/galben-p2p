@@ -1,3 +1,5 @@
+// Protocol values, list limits and frame writing.
+
 package p2p
 
 import (

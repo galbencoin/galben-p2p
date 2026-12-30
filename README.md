@@ -32,10 +32,78 @@ The default TCP and UDP port is 28444. The value is provisional, and operators c
 
 Decoders return `ErrInvalid` for malformed data and `ErrLimit` when a protocol limit is exceeded. Check them with `errors.Is`. `ErrBusy` reports that local resources are unavailable.
 
+## Flow
+
+```text
+sender:    message value -> Bytes or Page -> Write(type, payload) -> stream
+receiver:  ReadHeader -> CheckSize -> read exactly that payload -> ParseStatus, ParseLocator...
+```
+
+`CheckSize` runs before allocating the payload, so a peer cannot force a large allocation with a false length.
+
+## Ports and adapters
+
+The functions use `io.Reader` and `io.Writer`, so any transport can carry the messages.
+
+| Port | Adapter in the node |
+| --- | --- |
+| `io.Reader`, `io.Writer` | `transport.Stream` in `galben-p2p-transport`, over libp2p streams |
+| `Exchanges` table | `galben-p2p-service` registers one stream handler for each entry |
+
+| Consumer | Uses |
+| --- | --- |
+| `galben-p2p-sync` | Locators and headers |
+| `galben-p2p-compact` | Compact block modes and short identifiers |
+| `galben-p2p-gossip` | Topic names and payload sizes |
+| `galben-p2p-peers` | Request types, to apply their limits |
+| `galben-config` | `DefaultPort` and `MaxGossipPayloadSize` |
+| `galben-mempool`, `galben-ledger` | Short identifiers, page size and `Status` |
+
+## Example
+
+Save this as `example_test.go` in this directory and run `go test -run Example`.
+
+```go
+package p2p_test
+
+import (
+	"bytes"
+	"fmt"
+
+	"galben.org/node/internal/p2p"
+)
+
+func Example() {
+	var stream bytes.Buffer
+	// The first page of the mempool is requested without a cursor.
+	if err := p2p.Write(&stream, p2p.MessageGetMempool, nil); err != nil {
+		panic(err)
+	}
+	fmt.Printf("% x\n", stream.Bytes())
+
+	kind, size, err := p2p.ReadHeader(&stream)
+	fmt.Println(kind == p2p.MessageGetMempool, size, err)
+	fmt.Println(p2p.Lookup(kind).Protocol)
+	// Output:
+	// 0d 00 00 00 00
+	// true 0 <nil>
+	// /galben/mempool/1.0.0
+}
+```
+
 ## Requirements
 
 - Go 1.27.4 or later, as specified in `go.mod`.
 - The Galben module versions pinned in `go.mod`, from the module cache or a configured proxy. To work on several modules together, add their sibling checkouts to a local Go workspace.
+
+## Build
+
+This is a library, so `go build` only checks that it compiles. Build it once for each profile:
+
+```sh
+go build ./...
+go build -tags=testnet ./...
+```
 
 ## Testing
 

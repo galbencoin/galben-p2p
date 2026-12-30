@@ -6,6 +6,8 @@ import (
 	"galben.org/node/internal/transaction"
 )
 
+// Protocol identifiers, codes and limits. PROTOCOL.md describes the messages
+// that use them.
 const (
 	// ProtocolVersion is informational. It is not sent in the frame.
 	ProtocolVersion = 1
