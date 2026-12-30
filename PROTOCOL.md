@@ -64,7 +64,9 @@ requires local verification.
 A locator supplies 1–64 distinct hashes, newest first, ending in genesis.
 Maximum is 1–1000. Start after the first common hash and include at most
 the requested maximum, ending at the stop hash if reached. A zero stop
-selects the active tip. An empty header reply is valid.
+selects the active tip. An empty header reply is valid. Send one if the stop
+hash is active but does not come after the first common hash, since the
+requester may have advanced past its target.
 
 Mempool pages contain 0–1000 IDs in strictly increasing byte order. Every
 ID must exceed the supplied cursor. Start with an empty request. After a
